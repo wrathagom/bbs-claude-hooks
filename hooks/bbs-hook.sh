@@ -80,7 +80,7 @@ render_working() {
     --arg project "$STATE_PROJECT" \
     --arg tool "$tool_text" \
     --arg tool_panel_color "$tool_panel_color" \
-    --arg prompt "\u201c${prompt_display}\u201d" \
+    --arg prompt "${prompt_display}" \
     --arg session_start "${STATE_SESSION_START:-}" \
     '[
       {"type":"markdown","value":("## " + $project + "\n\nWorking...")},

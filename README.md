@@ -13,7 +13,7 @@ Shows a persistent, stateful HUD that always tells you: whether Claude is workin
 ## Quick Start
 
 ```bash
-git clone https://github.com/youruser/bbs-claude-hooks.git
+git clone https://github.com/wrathagom/bbs-claude-hooks.git
 cd bbs-claude-hooks
 ./install.sh
 ```
@@ -28,8 +28,8 @@ The installer will:
 
 | State | Triggered by | Display |
 |-------|-------------|---------|
-| **Working** | UserPromptSubmit, PostToolUse, PostToolUseFailure, SubagentStart/Stop, TaskCompleted | 3-column dashboard with project/elapsed time, current tool activity, clock, and prompt in footer |
-| **Idle** | SessionStart, Stop | Dashboard with project name, "Waiting for prompt...", clock, and last prompt dimmed in footer |
+| **Working** | UserPromptSubmit, PostToolUse, PostToolUseFailure, SubagentStart/Stop, TaskCompleted | 2-column dashboard with project/session timer, current tool activity, clock, and prompt |
+| **Idle** | SessionStart, Stop | Dashboard with project name, "Ready" status, clock, and session timer |
 | **Permission Needed** | Notification (permission_prompt) | Full-screen amber alert with "Action Required" heading and prompt context |
 | **No Session** | SessionEnd | Muted "No Active Session" with clock |
 | **Notification** | Notification (other types) | Notification title/message with prompt context |
