@@ -2,7 +2,8 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-CONFIG_FILE="${HOME}/.config/bbs-claude-hooks/config"
+CONFIG_DIR="${HOME}/.config/bbs-claude-hooks"
+CONFIG_FILE="${CONFIG_DIR}/config"
 SETTINGS_FILE="${HOME}/.claude/settings.json"
 
 echo "=== BBS Claude Hooks Uninstaller ==="
@@ -47,7 +48,7 @@ fi
 echo ""
 
 # Send farewell message if we have connection details
-if [[ -n "${BBS_BASE_URL:-}" && -n "${BBS_SCREEN_ID:-}" && -n "${BBS_API_KEY:-}" ]]; then
+if [[ -n "${BBS_BASE_URL:-}" ]]; then
   source "${SCRIPT_DIR}/lib/send.sh"
 
   FAREWELL=$(jq -n '[
@@ -56,19 +57,35 @@ if [[ -n "${BBS_BASE_URL:-}" && -n "${BBS_SCREEN_ID:-}" && -n "${BBS_API_KEY:-}"
     {"type":"widget","widget_type":"clock","widget_config":{"style":"digital","format":"12h","timezone":"local"}}
   ]')
 
-  bbs_send "$FAREWELL" "vertical" >/dev/null 2>&1 || true
-  echo "Farewell message sent to screen."
+  if [[ "${BBS_SESSION_MODE:-pages}" == "pool" ]]; then
+    # Send farewell to all pool screens
+    for ((i=1; i<=${BBS_POOL_COUNT:-0}; i++)); do
+      local_sid="BBS_POOL_${i}_SCREEN_ID"
+      local_key="BBS_POOL_${i}_API_KEY"
+      BBS_SCREEN_ID="${!local_sid:-}"
+      BBS_API_KEY="${!local_key:-}"
+      if [[ -n "$BBS_SCREEN_ID" && -n "$BBS_API_KEY" ]]; then
+        bbs_send "$FAREWELL" "vertical" >/dev/null 2>&1 || true
+      fi
+    done
+    echo "Farewell message sent to all pool screens."
+  elif [[ -n "${BBS_SCREEN_ID:-}" && -n "${BBS_API_KEY:-}" ]]; then
+    bbs_send "$FAREWELL" "vertical" >/dev/null 2>&1 || true
+    echo "Farewell message sent to screen."
+  fi
 fi
 
 # Prompt to delete config
 echo ""
-read -rp "Delete config file at ${CONFIG_FILE}? [y/N] " delete_config
+read -rp "Delete config and session data at ${CONFIG_DIR}? [y/N] " delete_config
 if [[ "$delete_config" =~ ^[Yy]$ ]]; then
+  rm -rf "${CONFIG_DIR}/sessions"
   rm -f "$CONFIG_FILE"
-  rmdir "${HOME}/.config/bbs-claude-hooks" 2>/dev/null || true
-  echo "Config deleted."
+  rm -f "${CONFIG_DIR}/state.json"
+  rmdir "${CONFIG_DIR}" 2>/dev/null || true
+  echo "Config and session data deleted."
 else
-  echo "Config kept at ${CONFIG_FILE}"
+  echo "Config kept at ${CONFIG_DIR}"
 fi
 
 echo ""

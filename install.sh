@@ -5,6 +5,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 HOOK_SCRIPT="${SCRIPT_DIR}/hooks/bbs-hook.sh"
 CONFIG_DIR="${HOME}/.config/bbs-claude-hooks"
 CONFIG_FILE="${CONFIG_DIR}/config"
+SESSIONS_DIR="${CONFIG_DIR}/sessions"
 SETTINGS_FILE="${HOME}/.claude/settings.json"
 
 echo "=== BBS Claude Hooks Installer ==="
@@ -22,10 +23,14 @@ done
 RECONFIGURE=true
 if [[ -f "$CONFIG_FILE" ]]; then
   source "$CONFIG_FILE"
-  echo "Existing configuration found:"
-  echo "  Screen: ${BBS_BASE_URL}/screen/${BBS_SCREEN_ID}"
+  if [[ "${BBS_SESSION_MODE:-pages}" == "pool" ]]; then
+    echo "Existing configuration found (pool mode, ${BBS_POOL_COUNT:-0} screens)"
+  else
+    echo "Existing configuration found (pages mode):"
+    echo "  Screen: ${BBS_BASE_URL}/screen/${BBS_SCREEN_ID}"
+  fi
   echo ""
-  read -rp "Keep existing screen and API key? [Y/n]: " keep_config
+  read -rp "Keep existing connection settings? [Y/n]: " keep_config
   if [[ "$keep_config" != "n" && "$keep_config" != "N" ]]; then
     RECONFIGURE=false
     echo ""
@@ -36,51 +41,137 @@ if [[ -f "$CONFIG_FILE" ]]; then
 fi
 
 if $RECONFIGURE; then
-  # Prompt for BBS screen URL
-  echo "Paste your BBS screen URL (e.g. https://bbs.example.com/screen/abc123):"
-  read -r SCREEN_URL
-
-  # Parse base URL and screen ID from the URL
-  # Supports URLs like: https://host/screen/ID or https://host/screen/ID/
-  if [[ "$SCREEN_URL" =~ ^(https?://[^/]+)/screen/([a-zA-Z0-9_-]+)/?$ ]]; then
-    BBS_BASE_URL="${BASH_REMATCH[1]}"
-    BBS_SCREEN_ID="${BASH_REMATCH[2]}"
-  else
-    echo "Error: Could not parse URL. Expected format: https://host/screen/SCREEN_ID"
-    exit 1
-  fi
-
+  # Mode selection
+  echo "Select session mode:"
+  echo "  1) Pages — All sessions share one screen (each gets a rotating page)"
+  echo "  2) Pool  — Each session claims its own screen from a pre-configured pool"
   echo ""
-  echo "  Base URL:   ${BBS_BASE_URL}"
-  echo "  Screen ID:  ${BBS_SCREEN_ID}"
+  read -rp "Mode [1]: " mode_choice
+  case "${mode_choice:-1}" in
+    2|pool)
+      BBS_SESSION_MODE="pool"
+      ;;
+    *)
+      BBS_SESSION_MODE="pages"
+      ;;
+  esac
   echo ""
-
-  # Prompt for API key
-  echo "Enter your BBS API key (sk_xxx):"
-  read -r BBS_API_KEY
-
-  if [[ -z "$BBS_API_KEY" ]]; then
-    echo "Error: API key cannot be empty."
-    exit 1
-  fi
-
+  echo "Mode: ${BBS_SESSION_MODE}"
   echo ""
 
-  # Test connection
-  echo "Testing connection..."
   source "${SCRIPT_DIR}/lib/send.sh"
 
-  TEST_CONTENT='[{"type":"text","value":"Testing connection..."}]'
-  HTTP_CODE=$(bbs_send "$TEST_CONTENT" "vertical")
+  if [[ "$BBS_SESSION_MODE" == "pages" ]]; then
+    # ── Pages mode: single screen ──────────────────────────────────
+    echo "Paste your BBS screen URL (e.g. https://bbs.example.com/screen/abc123):"
+    read -r SCREEN_URL
 
-  if [[ "$HTTP_CODE" != "200" ]]; then
-    echo "Error: Connection test failed (HTTP ${HTTP_CODE})."
-    echo "Please check your URL and API key."
-    exit 1
+    if [[ "$SCREEN_URL" =~ ^(https?://[^/]+)/screen/([a-zA-Z0-9_-]+)/?$ ]]; then
+      BBS_BASE_URL="${BASH_REMATCH[1]}"
+      BBS_SCREEN_ID="${BASH_REMATCH[2]}"
+    else
+      echo "Error: Could not parse URL. Expected format: https://host/screen/SCREEN_ID"
+      exit 1
+    fi
+
+    echo ""
+    echo "  Base URL:   ${BBS_BASE_URL}"
+    echo "  Screen ID:  ${BBS_SCREEN_ID}"
+    echo ""
+
+    echo "Enter your BBS API key (sk_xxx):"
+    read -r BBS_API_KEY
+
+    if [[ -z "$BBS_API_KEY" ]]; then
+      echo "Error: API key cannot be empty."
+      exit 1
+    fi
+
+    echo ""
+    echo "Testing connection..."
+
+    TEST_CONTENT='[{"type":"text","value":"Testing connection..."}]'
+    HTTP_CODE=$(bbs_send "$TEST_CONTENT" "vertical")
+
+    if [[ "$HTTP_CODE" != "200" ]]; then
+      echo "Error: Connection test failed (HTTP ${HTTP_CODE})."
+      echo "Please check your URL and API key."
+      exit 1
+    fi
+
+    echo "Connection successful!"
+    echo ""
+
+  else
+    # ── Pool mode: multiple screens ────────────────────────────────
+    echo "Enter your BBS base URL (e.g. https://bbs.example.com):"
+    read -r BBS_BASE_URL
+
+    # Strip trailing slash
+    BBS_BASE_URL="${BBS_BASE_URL%/}"
+
+    if [[ -z "$BBS_BASE_URL" ]]; then
+      echo "Error: Base URL cannot be empty."
+      exit 1
+    fi
+
+    echo ""
+    echo "How many screens in the pool?"
+    read -r BBS_POOL_COUNT
+
+    if ! [[ "$BBS_POOL_COUNT" =~ ^[0-9]+$ ]] || [[ "$BBS_POOL_COUNT" -lt 1 ]]; then
+      echo "Error: Pool count must be a positive number."
+      exit 1
+    fi
+
+    echo ""
+
+    for ((i=1; i<=BBS_POOL_COUNT; i++)); do
+      echo "--- Screen ${i} of ${BBS_POOL_COUNT} ---"
+
+      echo "Paste screen URL (e.g. ${BBS_BASE_URL}/screen/abc123):"
+      read -r POOL_URL
+
+      if [[ "$POOL_URL" =~ ^(https?://[^/]+)/screen/([a-zA-Z0-9_-]+)/?$ ]]; then
+        declare "BBS_POOL_${i}_SCREEN_ID=${BASH_REMATCH[2]}"
+      else
+        echo "Error: Could not parse URL. Expected format: https://host/screen/SCREEN_ID"
+        exit 1
+      fi
+
+      echo "Enter API key for this screen (sk_xxx):"
+      read -r POOL_KEY
+
+      if [[ -z "$POOL_KEY" ]]; then
+        echo "Error: API key cannot be empty."
+        exit 1
+      fi
+
+      declare "BBS_POOL_${i}_API_KEY=${POOL_KEY}"
+
+      # Test this screen
+      echo "Testing screen ${i}..."
+      local_screen_var="BBS_POOL_${i}_SCREEN_ID"
+      BBS_SCREEN_ID="${!local_screen_var}"
+      BBS_API_KEY="$POOL_KEY"
+
+      TEST_CONTENT='[{"type":"text","value":"Testing pool screen..."}]'
+      HTTP_CODE=$(bbs_send "$TEST_CONTENT" "vertical")
+
+      if [[ "$HTTP_CODE" != "200" ]]; then
+        echo "Error: Connection test failed for screen ${i} (HTTP ${HTTP_CODE})."
+        echo "Please check the URL and API key."
+        exit 1
+      fi
+
+      echo "Screen ${i} OK!"
+      echo ""
+    done
+
+    # Clear the temp BBS_SCREEN_ID/BBS_API_KEY used for testing
+    BBS_SCREEN_ID=""
+    BBS_API_KEY=""
   fi
-
-  echo "Connection successful!"
-  echo ""
 fi
 
 # Event selection — start from saved config if available, otherwise defaults
@@ -176,13 +267,31 @@ echo ""
 
 # Save config
 mkdir -p "$CONFIG_DIR"
-cat > "$CONFIG_FILE" <<EOF
-BBS_BASE_URL=${BBS_BASE_URL}
-BBS_SCREEN_ID=${BBS_SCREEN_ID}
-BBS_API_KEY=${BBS_API_KEY}
-BBS_EVENTS=${ENABLED_EVENTS}
-HOOK_SCRIPT_PATH=${HOOK_SCRIPT}
-EOF
+mkdir -p "$SESSIONS_DIR"
+
+# Clean up old single state.json if present (migration)
+rm -f "${CONFIG_DIR}/state.json"
+
+{
+  echo "BBS_SESSION_MODE=${BBS_SESSION_MODE:-pages}"
+  echo "BBS_BASE_URL=${BBS_BASE_URL}"
+
+  if [[ "${BBS_SESSION_MODE:-pages}" == "pages" ]]; then
+    echo "BBS_SCREEN_ID=${BBS_SCREEN_ID}"
+    echo "BBS_API_KEY=${BBS_API_KEY}"
+  else
+    echo "BBS_POOL_COUNT=${BBS_POOL_COUNT}"
+    for ((i=1; i<=BBS_POOL_COUNT; i++)); do
+      local_sid="BBS_POOL_${i}_SCREEN_ID"
+      local_key="BBS_POOL_${i}_API_KEY"
+      echo "BBS_POOL_${i}_SCREEN_ID=${!local_sid}"
+      echo "BBS_POOL_${i}_API_KEY=${!local_key}"
+    done
+  fi
+
+  echo "BBS_EVENTS=${ENABLED_EVENTS}"
+  echo "HOOK_SCRIPT_PATH=${HOOK_SCRIPT}"
+} > "$CONFIG_FILE"
 
 echo "Config saved to ${CONFIG_FILE}"
 
@@ -251,21 +360,41 @@ echo "$SETTINGS" | jq '.' > "$SETTINGS_FILE"
 echo "Hooks registered!"
 echo ""
 
-# Send confirmation to screen
+# Send confirmation to screen(s)
 CONFIRM_CONTENT=$(jq -n \
   --arg events "$ENABLED_EVENTS" \
+  --arg mode "${BBS_SESSION_MODE:-pages}" \
   '[
     {"type":"markdown","value":"# BBS Hooks Installed!","panel_color":"transparent","panel_shadow":"none"},
     {"type":"markdown","value":"Claude Code activity will appear here.","panel_color":"#2e7d32","font_color":"#ffffff"},
-    {"type":"markdown","value":("**Events:** " + $events),"panel_color":"transparent","panel_shadow":"none"},
+    {"type":"markdown","value":("**Mode:** " + $mode + " | **Events:** " + $events),"panel_color":"transparent","panel_shadow":"none"},
     {"type":"widget","widget_type":"clock","widget_config":{"style":"digital","format":"12h","timezone":"local"}}
   ]')
 
-bbs_send "$CONFIRM_CONTENT" "vertical" >/dev/null
+if [[ "${BBS_SESSION_MODE:-pages}" == "pool" ]]; then
+  # Send confirmation to each pool screen
+  for ((i=1; i<=BBS_POOL_COUNT; i++)); do
+    local_sid="BBS_POOL_${i}_SCREEN_ID"
+    local_key="BBS_POOL_${i}_API_KEY"
+    BBS_SCREEN_ID="${!local_sid}"
+    BBS_API_KEY="${!local_key}"
+    bbs_send "$CONFIRM_CONTENT" "vertical" >/dev/null
+  done
+else
+  bbs_send "$CONFIRM_CONTENT" "vertical" >/dev/null
+fi
 
 echo "=== Installation complete! ==="
 echo ""
-echo "View your screen: ${BBS_BASE_URL}/screen/${BBS_SCREEN_ID}"
+if [[ "${BBS_SESSION_MODE:-pages}" == "pool" ]]; then
+  echo "Pool mode: ${BBS_POOL_COUNT} screens configured"
+  for ((i=1; i<=BBS_POOL_COUNT; i++)); do
+    local_sid="BBS_POOL_${i}_SCREEN_ID"
+    echo "  Screen ${i}: ${BBS_BASE_URL}/screen/${!local_sid}"
+  done
+else
+  echo "Pages mode: ${BBS_BASE_URL}/screen/${BBS_SCREEN_ID}"
+fi
 echo "Config location:  ${CONFIG_FILE}"
 echo ""
 echo "To uninstall, run: ${SCRIPT_DIR}/uninstall.sh"
